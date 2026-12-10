@@ -3,6 +3,7 @@ import * as clientesRepository from "../cliente/cliente.repository.js";
 import * as restaurantesRepository from "../restaurantes/restaurantes.repository.js";
 import * as cardapioRepository from "../cardapio/cardapio.repository.js";
 import * as entregadorRepository from "../entregador/entregador.repository.js";
+import { AppError } from "../errors/AppError.js";
 
 const STATUS_PERMITIDOS = [
   "criado",
@@ -21,17 +22,17 @@ export async function criarPedido(
   itens: { id_produto: number; quantidade: number }[]
 ) {
   const cliente = await clientesRepository.findById(id_cliente);
-  const restaurante = await restaurantesRepository.findById(id_restaurante);
-
   if (!cliente) {
-    throw new Error("Usuário não existe");
+    throw new AppError("Usuário não existe", 404, "USER_NOT_FOUND");
   }
+
+  const restaurante = await restaurantesRepository.findById(id_restaurante);
   if (!restaurante) {
-    throw new Error("Restaurante não existe");
+    throw new AppError("Restaurante não existe", 404, "RESTAURANT_NOT_FOUND");
   }
 
   if (restaurante.status !== "Aberto") {
-    throw new Error("Restaurante fechado");
+    throw new AppError("Restaurante fechado", 409, "RESTAURANT_CLOSED");
   }
 
   let subtotal = 0;
@@ -48,7 +49,7 @@ export async function criarPedido(
       produto.disponibilidade !== true ||
       produto.id_restaurante !== id_restaurante
     ) {
-      throw new Error("Produto inválido");
+      throw new AppError("Produto inválido ou indisponível", 400, "INVALID_PRODUCT");
     }
 
     const precoUnitario = Number(produto.valor);
@@ -62,8 +63,10 @@ export async function criarPedido(
   }
 
   if (subtotal < Number(restaurante.pedido_minimo)) {
-    throw new Error(
-      "O valor dessa compra não ultrapassa o pedido mínimo do restaurante"
+    throw new AppError(
+      "O valor dessa compra não ultrapassa o pedido mínimo do restaurante",
+      422,
+      "MINIMUM_ORDER_NOT_REACHED"
     );
   }
 
@@ -83,27 +86,29 @@ export async function criarPedido(
 export async function acessar_pedido(id: number) {
   const pedido = await pedidosRepository.getbyID(id);
   if (!pedido) {
-    throw new Error("Pedido não encontrado");
+    throw new AppError("Pedido não encontrado", 404, "ORDER_NOT_FOUND");
   }
   return pedido;
 }
 
 export async function atualizarStatus(idPedido: number, status: string) {
   if (!STATUS_PERMITIDOS.includes(status as StatusPedido)) {
-    throw new Error(`Status inválido: "${status}".`);
+    throw new AppError(`Status inválido: "${status}".`, 400, "INVALID_STATUS");
   }
 
   const pedido = await pedidosRepository.getbyID(idPedido);
   if (!pedido) {
-    throw new Error("O pedido não existe");
+    throw new AppError("O pedido não existe", 404, "ORDER_NOT_FOUND");
   }
 
   if (
     pedido.status_pedido === "entregue" ||
     pedido.status_pedido === "cancelado"
   ) {
-    throw new Error(
-      `Não é possível alterar o status de um pedido já ${pedido.status_pedido}.`
+    throw new AppError(
+      `Não é possível alterar o status de um pedido já ${pedido.status_pedido}.`,
+      409,
+      "ORDER_FINALIZED"
     );
   }
 
@@ -120,28 +125,44 @@ export async function atribuirEntregador(
 ) {
   const pedido = await pedidosRepository.getbyID(id_pedido);
   if (!pedido) {
-    throw new Error("O pedido não existe");
+    throw new AppError("O pedido não existe", 404, "ORDER_NOT_FOUND");
   }
 
   if (pedido.id_entregador !== null) {
-    throw new Error("Este pedido já possui um entregador vinculado.");
+    throw new AppError(
+      "Este pedido já possui um entregador vinculado.",
+      409,
+      "DRIVER_ALREADY_ASSIGNED"
+    );
   }
 
   if (pedido.status_pedido !== "em_preparo") {
-    throw new Error("Este pedido não pode ser vinculado a nenhum entregador");
+    throw new AppError(
+      "Este pedido não pode ser vinculado a nenhum entregador",
+      409,
+      "INVALID_ORDER_STATE"
+    );
   }
 
   const entregador = await entregadorRepository.getbyID(id_entregador);
   if (!entregador) {
-    throw new Error("Entregador não existe");
+    throw new AppError("Entregador não existe", 404, "DRIVER_NOT_FOUND");
   }
 
   if (entregador.status_conta !== "Ativo") {
-    throw new Error("Este entregador não pode receber entregas");
+    throw new AppError(
+      "Este entregador não pode receber entregas",
+      403,
+      "DRIVER_INACTIVE"
+    );
   }
 
   if (entregador.status === "Em entrega") {
-    throw new Error("Este entregador já está em uma entrega");
+    throw new AppError(
+      "Este entregador já está em uma entrega",
+      409,
+      "DRIVER_BUSY"
+    );
   }
 
   return pedidosRepository.atribuirEntregador(id_pedido, id_entregador);
